@@ -1,0 +1,228 @@
+<!DOCTYPE html>
+<html lang="ms">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Larian Abjad - Vokal & Konsonan</title>
+    
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision/vision_bundle.js" crossorigin="anonymous"></script>
+
+    <style>
+        /* CSS: Rupa paras permainan yang ceria */
+        body {
+            font-family: 'Arial Round', 'Comic Sans MS', sans-serif;
+            background-color: #e0f7fa;
+            text-align: center;
+            margin: 0;
+            color: #333;
+        }
+
+        #game-container {
+            max-width: 600px;
+            margin: 20px auto;
+            padding: 20px;
+            background: white;
+            border-radius: 30px;
+            box-shadow: 0 10px 25px rgba(0,0,0,0.1);
+        }
+
+        h1 { color: #ff5722; font-size: 2.5rem; margin-bottom: 10px; }
+
+        #camera-wrapper {
+            position: relative;
+            width: 320px;
+            height: 240px;
+            margin: 20px auto;
+            border: 8px solid #ffcc00;
+            border-radius: 20px;
+            background: #222;
+            overflow: hidden;
+        }
+
+        #webcam {
+            width: 100%;
+            height: 100%;
+            transform: scaleX(-1); /* Mirror view supaya natural bagi murid */
+        }
+
+        #feedback-overlay {
+            position: absolute;
+            top: 0; left: 0; width: 100%; height: 100%;
+            display: none;
+            align-items: center;
+            justify-content: center;
+            font-size: 2rem;
+            color: white;
+            font-weight: bold;
+            z-index: 10;
+        }
+
+        #letter-display {
+            font-size: 120px;
+            font-weight: bold;
+            color: #1a237e;
+            margin: 20px 0;
+            background: #fff9c4;
+            display: inline-block;
+            padding: 10px 60px;
+            border-radius: 20px;
+            border: 5px dashed #ffb300;
+        }
+
+        #instruction {
+            font-size: 1.2rem;
+            color: #555;
+            background: #f1f8e9;
+            padding: 10px;
+            border-radius: 10px;
+        }
+
+        #score-box {
+            font-size: 1.5rem;
+            margin-top: 15px;
+            font-weight: bold;
+            color: #2e7d32;
+        }
+
+        .loading { color: #d32f2f; font-weight: bold; }
+    </style>
+</head>
+<body>
+
+<div id="game-container">
+    <h1>🏃 Larian Abjad 🏃</h1>
+    
+    <div id="instruction">
+        ⬅️ Senget Kiri: <b>Konsonan</b> | Senget Kanan: <b>Vokal</b> ➡️
+    </div>
+
+    <div id="camera-wrapper">
+        <video id="webcam" autoplay playsinline></video>
+        <div id="feedback-overlay"></div>
+    </div>
+
+    <div id="letter-display">...</div>
+    
+    <div id="message">Sila tunggu, AI sedang dimuatkan...</div>
+    
+    <div id="score-box">Markah: <span id="score">0</span></div>
+</div>
+
+<script type="module">
+    // JavaScript: Logik AI dan Permainan
+    import { FaceLandmarker, FilesetResolver } from "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision/vision_bundle.js";
+
+    const video = document.getElementById("webcam");
+    const letterDisplay = document.getElementById("letter-display");
+    const messageDisplay = document.getElementById("message");
+    const scoreDisplay = document.getElementById("score");
+    const feedbackOverlay = document.getElementById("feedback-overlay");
+
+    let faceLandmarker;
+    let score = 0;
+    let currentLetter = "";
+    let canAnswer = false; // Elak murid jawab berkali-kali dalam satu pusingan
+
+    const vokal = ['A', 'E', 'I', 'O', 'U'];
+    const konsonan = ['B', 'C', 'D', 'F', 'G', 'H', 'J', 'K', 'L', 'M', 'N', 'P', 'R', 'S', 'T'];
+
+    // 1. Muat turun fail AI (Model Face Mesh)
+    async function setupAI() {
+        const vision = await FilesetResolver.forVisionTasks("https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision/wasm");
+        faceLandmarker = await FaceLandmarker.createFromOptions(vision, {
+            baseOptions: {
+                modelAssetPath: `https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task`
+            },
+            runningMode: "VIDEO",
+            numFaces: 1
+        });
+        startCamera();
+    }
+
+    // 2. Aktifkan Kamera Murid
+    function startCamera() {
+        navigator.mediaDevices.getUserMedia({ video: { width: 640, height: 480 } })
+            .then((stream) => {
+                video.srcObject = stream;
+                video.onloadeddata = () => {
+                    messageDisplay.innerText = "Sedia! Gerakkan kepala anda.";
+                    newRound();
+                    detectFace();
+                };
+            })
+            .catch(err => {
+                messageDisplay.innerHTML = "<span class='loading'>Ralat: Sila benarkan akses kamera!</span>";
+            });
+    }
+
+    // 3. Jana Huruf Baru
+    function newRound() {
+        const pool = [...vokal, ...konsonan];
+        currentLetter = pool[Math.floor(Math.random() * pool.length)];
+        letterDisplay.innerText = currentLetter;
+        canAnswer = true;
+    }
+
+    // 4. Analisis Pergerakan Kepala
+    async function detectFace() {
+        if (faceLandmarker && video.readyState >= 2) {
+            const results = faceLandmarker.detectForVideo(video, performance.now());
+
+            if (results.faceLandmarks && results.faceLandmarks.length > 0) {
+                const landmarks = results.faceLandmarks[0];
+                
+                // Titik 1 (Hidung) dan Titik 10 (Dahi)
+                const nose = landmarks[1];
+                const forehead = landmarks[10];
+
+                // Kira perbezaan paksi-X antara dahi dan hidung
+                const tilt = (nose.x - forehead.x) * 100;
+
+                if (canAnswer) {
+                    // Nota: Kerana video di-mirror, tilt positif = kanan, negatif = kiri
+                    if (tilt > 1.8) { 
+                        checkAnswer("VOKAL"); 
+                    } else if (tilt < -1.8) { 
+                        checkAnswer("KONSONAN"); 
+                    }
+                }
+            }
+        }
+        requestAnimationFrame(detectFace);
+    }
+
+    // 5. Maklum Balas Jawapan
+    function checkAnswer(userChoice) {
+        canAnswer = false;
+        const isVokal = vokal.includes(currentLetter);
+        const correctChoice = isVokal ? "VOKAL" : "KONSONAN";
+
+        if (userChoice === correctChoice) {
+            score += 10;
+            scoreDisplay.innerText = score;
+            showFeedback("BETUL! 🌟", "#4caf50", `${currentLetter} ialah huruf ${correctChoice.toLowerCase()}.`);
+        } else {
+            showFeedback("CUBA LAGI ❌", "#f44336", `${currentLetter} bukan huruf ${userChoice.toLowerCase()}.`);
+        }
+
+        // Tunggu 2 saat sebelum soalan baru
+        setTimeout(() => {
+            feedbackOverlay.style.display = "none";
+            messageDisplay.innerText = "Sedia untuk huruf seterusnya...";
+            newRound();
+        }, 2500);
+    }
+
+    function showFeedback(txt, color, info) {
+        feedbackOverlay.innerText = txt;
+        feedbackOverlay.style.backgroundColor = color + "aa"; // Sedikit telus
+        feedbackOverlay.style.display = "flex";
+        messageDisplay.innerText = info;
+    }
+
+    // Jalankan aplikasi
+    setupAI();
+</script>
+
+</body>
+</html>
